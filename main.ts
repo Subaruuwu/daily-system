@@ -1,85 +1,92 @@
-import { App, Editor, MarkdownView, Modal, Plugin, PluginSettingTab, Setting } from 'obsidian';
-
-// Remember to rename these classes and interfaces!
+import { App, Modal, Plugin, PluginSettingTab, Setting, TFile, normalizePath, parseYaml } from 'obsidian';
 
 interface MyPluginSettings {
 	mySetting: string;
 }
 
+interface DailyProgressValues {
+	green: number;
+	blue: number;
+	red: number;
+}
+
+interface DailyData {
+	progress: DailyProgressValues;
+	activity: string[];
+}
+
 const DEFAULT_SETTINGS: MyPluginSettings = {
 	mySetting: 'default'
-}
+};
+
+const DAILY_FOLDER = 'daily system';
+const DAILY_FILE = 'daily.md';
+const TOTAL_ACTIVITY_CELLS = 30;
+const TAB_IDS = ['main', 'прогресс', 'daily', 'new tasks', 'settings'];
 
 export default class MyPlugin extends Plugin {
 	settings: MyPluginSettings;
+	private dailyDataFile: TFile | null = null;
 
 	async onload() {
 		await this.loadSettings();
+		this.dailyDataFile = await this.ensureDailyDataFile();
 
-		// This creates an icon in the left ribbon.
-		const ribbonIconEl = this.addRibbonIcon('dice', 'Sample Plugin', (_evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new SampleModal(this.app).open();
+		const ribbonIconEl = this.addRibbonIcon('dice', 'Daily system', async (_evt: MouseEvent) => {
+			const data = await this.readDailyData();
+			new DailySystemModal(this.app, data).open();
 		});
-		// Perform additional things with the ribbon
-		ribbonIconEl.addClass('my-plugin-ribbon-class');
+		ribbonIconEl.addClass('daily-system-ribbon-icon');
 
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status Bar Text');
-
-		// This adds a simple command that can be triggered anywhere
 		this.addCommand({
-			id: 'open-sample-modal-simple',
-			name: 'Open sample modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			}
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'sample-editor-command',
-			name: 'Sample editor command',
-			editorCallback: (editor: Editor, _view: MarkdownView) => {
-				console.log(editor.getSelection());
-				editor.replaceSelection('Sample Editor Command');
-			}
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-sample-modal-complex',
-			name: 'Open sample modal (complex)',
-			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
-					}
-
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
-				}
+			id: 'daily-system-open',
+			name: 'Open Daily system',
+			callback: async () => {
+				const data = await this.readDailyData();
+				new DailySystemModal(this.app, data).open();
 			}
 		});
 
-		// This adds a settings tab so the user can configure various aspects of the plugin
 		this.addSettingTab(new SampleSettingTab(this.app, this));
-
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
-			console.log('click', evt);
-		});
-
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000));
 	}
 
-	onunload() {
+	onunload() {}
 
+	private async ensureDailyDataFile(): Promise<TFile> {
+		const folderPath = normalizePath(DAILY_FOLDER);
+		const filePath = normalizePath(`${DAILY_FOLDER}/${DAILY_FILE}`);
+		const adapter = this.app.vault.adapter;
+
+		if (!(await adapter.exists(folderPath))) {
+			await adapter.mkdir(folderPath);
+		}
+
+		if (await adapter.exists(filePath)) {
+			const existing = this.app.vault.getAbstractFileByPath(filePath);
+			if (existing instanceof TFile) {
+				return existing;
+			}
+		} else {
+			const defaultData = buildDefaultDailyData();
+			const content = buildDailyFileContent(defaultData);
+			return await this.app.vault.create(filePath, content);
+		}
+
+		throw new Error('Failed to access daily data file.');
+	}
+
+	private async readDailyData(): Promise<DailyData> {
+		const file = this.dailyDataFile ?? await this.ensureDailyDataFile();
+		const content = await this.app.vault.read(file);
+		const parsed = parseDailyData(content);
+
+		if (parsed) {
+			return parsed;
+		}
+
+		const fallback = buildDefaultDailyData();
+		await this.app.vault.modify(file, buildDailyFileContent(fallback));
+		return fallback;
 	}
 
 	async loadSettings() {
@@ -91,38 +98,137 @@ export default class MyPlugin extends Plugin {
 	}
 }
 
-class SampleModal extends Modal {
-	constructor(app: App) {
+class DailySystemModal extends Modal {
+	private activeTab: string = TAB_IDS[0];
+	private contentContainer: HTMLElement | null = null;
+
+	constructor(app: App, private readonly data: DailyData) {
 		super(app);
 	}
 
 	onOpen() {
 		const { contentEl } = this;
 		contentEl.empty();
+		this.containerEl.addClass('daily-system-modal');
+		this.contentEl.addClass('daily-system-modal-content');
 
-		contentEl.createEl('h2', { text: 'Добро пожаловать' });
+		const tabBar = contentEl.createDiv({ cls: 'daily-system-tabs' });
 
-		const nameField = contentEl.createDiv({ cls: 'daily-system-name-field' });
-		nameField.createEl('label', {
-			text: 'Введите ваше имя',
-			attr: { for: 'daily-system-name-input' }
-		});
-		const nameInput = nameField.createEl('input', {
-			type: 'text',
-			attr: {
-				id: 'daily-system-name-input',
-				name: 'daily-system-name',
-				placeholder: 'Например, Анна'
-			}
+		TAB_IDS.forEach((tabId) => {
+			const tabEl = tabBar.createEl('button', {
+				cls: 'daily-system-tab',
+				text: tabId
+			});
+			tabEl.setAttr('type', 'button');
+			tabEl.addEventListener('click', () => this.setActiveTab(tabId));
 		});
 
-		nameInput.addClass('daily-system-name-input');
-		nameInput.focus();
+		this.contentContainer = contentEl.createDiv({ cls: 'daily-system-tab-content' });
+		this.setActiveTab(this.activeTab);
 	}
 
 	onClose() {
-		const { contentEl } = this;
-		contentEl.empty();
+		this.containerEl.removeClass('daily-system-modal');
+	}
+
+	private setActiveTab(tabId: string) {
+		this.activeTab = tabId;
+
+		if (!this.contentContainer) {
+			return;
+		}
+
+		const tabButtons = this.contentEl.querySelectorAll<HTMLButtonElement>('.daily-system-tab');
+		tabButtons.forEach((button) => {
+			if (button.innerText === tabId) {
+				button.classList.add('is-active');
+			} else {
+				button.classList.remove('is-active');
+			}
+		});
+
+		this.renderTabContent(tabId);
+	}
+
+	private renderTabContent(tabId: string) {
+		if (!this.contentContainer) {
+			return;
+		}
+
+		this.contentContainer.empty();
+
+		if (tabId === 'main') {
+			this.renderMainTab();
+			return;
+		}
+
+		const placeholder = this.contentContainer.createDiv({ cls: 'daily-system-placeholder' });
+		placeholder.setText('Раздел находится в разработке.');
+	}
+
+	private renderMainTab() {
+		if (!this.contentContainer) {
+			return;
+		}
+
+		const layout = this.contentContainer.createDiv({ cls: 'daily-system-main' });
+		const topRow = layout.createDiv({ cls: 'daily-system-main-top' });
+
+		const profileBlock = topRow.createDiv({ cls: 'profile-photo' });
+		profileBlock.setText('Фото профиля');
+
+		const rightBlock = topRow.createDiv({ cls: 'daily-system-main-right' });
+		rightBlock.createEl('h3', { text: 'Прогресс' });
+
+		const progressBars = rightBlock.createDiv({ cls: 'progress-bars' });
+		this.renderProgressBar(progressBars, 'Green focus', this.data.progress.green, 'green');
+		this.renderProgressBar(progressBars, 'Blue focus', this.data.progress.blue, 'blue');
+		this.renderProgressBar(progressBars, 'Red focus', this.data.progress.red, 'red');
+
+		rightBlock.createEl('h3', { text: 'Активность' });
+		const gridContainer = rightBlock.createDiv({ cls: 'activity-grid' });
+		this.renderActivityGrid(gridContainer, this.data.activity);
+
+		const bottomRow = layout.createDiv({ cls: 'progress-chart' });
+		bottomRow.setText('График ежедневного прогресса');
+	}
+
+	private renderProgressBar(container: HTMLElement, label: string, value: number, color: 'green' | 'blue' | 'red') {
+		const wrapper = container.createDiv({ cls: 'progress-bar' });
+		wrapper.createSpan({ cls: 'progress-bar-label', text: label });
+
+		const bar = wrapper.createDiv({ cls: ['progress-bar-track', `progress-bar-${color}`].join(' ') });
+		bar.setAttr('role', 'progressbar');
+		bar.setAttr('aria-valuemin', '0');
+		bar.setAttr('aria-valuemax', '100');
+
+		const clamped = clampPercent(value);
+		bar.setAttr('aria-valuenow', String(Math.round(clamped)));
+
+		const fill = bar.createDiv({ cls: 'progress-bar-fill' });
+		fill.style.width = `${clamped}%`;
+		fill.setText(`${Math.round(clamped)}%`);
+	}
+
+	private renderActivityGrid(container: HTMLElement, activeDates: string[]) {
+		const normalizedDates = activeDates
+			.map(normalizeDateString)
+			.filter((value) => value.length > 0);
+		const activeSet = new Set(normalizedDates);
+		const today = new Date();
+
+		for (let index = 0; index < TOTAL_ACTIVITY_CELLS; index++) {
+			const date = new Date(today);
+			const offset = TOTAL_ACTIVITY_CELLS - 1 - index;
+			date.setDate(today.getDate() - offset);
+			const iso = formatDateToISO(date);
+
+			const cell = container.createDiv({ cls: 'activity-cell' });
+			cell.setAttr('data-date', iso);
+			if (activeSet.has(iso)) {
+				cell.addClass('active');
+			}
+		}
 	}
 }
 
@@ -136,12 +242,11 @@ class SampleSettingTab extends PluginSettingTab {
 
 	display(): void {
 		const { containerEl } = this;
-
 		containerEl.empty();
 
 		new Setting(containerEl)
 			.setName('Setting #1')
-			.setDesc('It\'s a secret')
+			.setDesc("It's a secret")
 			.addText(text => text
 				.setPlaceholder('Enter your secret')
 				.setValue(this.plugin.settings.mySetting)
@@ -150,4 +255,97 @@ class SampleSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				}));
 	}
+}
+
+function parseDailyData(content: string): DailyData | null {
+	const frontMatter = extractFrontMatter(content);
+	if (!frontMatter) {
+		return null;
+	}
+
+	const progress = frontMatter.progress as Partial<DailyProgressValues> | undefined;
+	const rawActivity = Array.isArray(frontMatter.activity) ? frontMatter.activity : [];
+
+	return {
+		progress: {
+			green: clampPercent(progress?.green ?? 0),
+			blue: clampPercent(progress?.blue ?? 0),
+			red: clampPercent(progress?.red ?? 0)
+		},
+		activity: rawActivity
+			.map(value => typeof value === 'string' ? value : '')
+			.filter(Boolean)
+			.map(normalizeDateString)
+			.filter((value) => value.length > 0)
+	};
+}
+
+function buildDefaultDailyData(): DailyData {
+	const defaultActivity = generateRecentDates(10);
+	return {
+		progress: {
+			green: 60,
+			blue: 45,
+			red: 30
+		},
+		activity: defaultActivity
+	};
+}
+
+function buildDailyFileContent(data: DailyData): string {
+	const activityEntries = data.activity.length ? data.activity : generateRecentDates(1);
+	const activityLines = activityEntries.map(date => `  - ${date}`).join('\n');
+	return `---\nprogress:\n  green: ${Math.round(clampPercent(data.progress.green))}\n  blue: ${Math.round(clampPercent(data.progress.blue))}\n  red: ${Math.round(clampPercent(data.progress.red))}\nactivity:\n${activityLines}\n---\n# Daily system data\n\nОбновите значения прогресса и активностей по необходимости.\n`;
+}
+
+function extractFrontMatter(content: string): Record<string, unknown> | null {
+	const match = /^---\n([\s\S]+?)\n---/m.exec(content);
+	if (!match) {
+		return null;
+	}
+
+	try {
+		return parseYaml(match[1]) as Record<string, unknown>;
+	} catch (_err) {
+		return null;
+	}
+}
+
+function clampPercent(value: unknown): number {
+	const num = typeof value === 'number' ? value : Number(value);
+	if (Number.isFinite(num)) {
+		return Math.min(100, Math.max(0, num));
+	}
+	return 0;
+}
+
+function normalizeDateString(value: string): string {
+	if (!value) {
+		return '';
+	}
+
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) {
+		return '';
+	}
+
+	return formatDateToISO(date);
+}
+
+function formatDateToISO(date: Date): string {
+	const year = date.getFullYear();
+	const month = String(date.getMonth() + 1).padStart(2, '0');
+	const day = String(date.getDate()).padStart(2, '0');
+	return `${year}-${month}-${day}`;
+}
+
+function generateRecentDates(count: number): string[] {
+	const today = new Date();
+	const dates: string[] = [];
+	for (let i = 0; i < count; i++) {
+		const date = new Date(today);
+		date.setDate(today.getDate() - i);
+		dates.push(formatDateToISO(date));
+	}
+	return dates;
 }

@@ -1,8 +1,193 @@
-/*
+/* Daily system styles */
+.daily-system-modal-content {
+	min-width: 920px !important;
+	color: var(--text-normal);
+}
 
-This CSS file will be included with your plugin, and
-available in the app when your plugin is enabled.
 
-If your plugin does not need CSS, delete this file.
+.modal-container.daily-system-modal .modal {
+	width: 100% !important;
+	max-width: 960px !important;
+	min-width: 920px !important;
+}
 
-*/
+
+.daily-system-tabs {
+	display: flex;
+	gap: 1rem;
+	margin-bottom: 1rem;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.daily-system-tab {
+	background: none;
+	border: none;
+	color: var(--text-muted);
+	font-size: 0.95rem;
+	padding: 0.5rem 0;
+	cursor: pointer;
+	text-transform: lowercase;
+	position: relative;
+}
+
+.daily-system-tab:hover {
+	color: var(--text-normal);
+}
+
+.daily-system-tab.is-active {
+	color: var(--text-accent);
+	font-weight: 600;
+}
+
+.daily-system-tab.is-active::after {
+	content: '';
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: -1px;
+	height: 2px;
+	background: var(--interactive-accent);
+	border-radius: 999px;
+}
+
+.daily-system-tab-content {
+	display: flex;
+	flex-direction: column;
+	gap: 1.5rem;
+}
+
+.daily-system-main {
+	display: flex;
+	flex-direction: column;
+	gap: 1.5rem;
+}
+
+.daily-system-main-top {
+	display: flex;
+	gap: 1.5rem;
+	align-items: flex-start;
+}
+
+.profile-photo {
+	width: 160px;
+	height: 160px;
+	border-radius: 16px;
+	border: 2px dashed var(--interactive-accent);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-accent);
+	font-weight: 600;
+	text-align: center;
+	padding: 0.5rem;
+}
+
+.daily-system-main-right {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 16px;
+	padding: 1rem;
+}
+
+.daily-system-main-right h3 {
+	margin: 0;
+	color: var(--text-accent);
+	text-transform: uppercase;
+	font-size: 0.85rem;
+	letter-spacing: 0.08em;
+}
+
+.progress-bars {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+}
+
+.progress-bar {
+	display: flex;
+	flex-direction: column;
+	gap: 0.35rem;
+}
+
+.progress-bar-label {
+	font-size: 0.85rem;
+	color: var(--text-faint);
+}
+
+.progress-bar-track {
+	position: relative;
+	height: 18px;
+	width: 100%;              /* занимает всю доступную ширину */
+	border-radius: 12px;
+	border: 1px solid var(--background-modifier-border);
+	overflow: hidden;
+	background: var(--background-primary-alt);
+}
+
+.progress-bar-fill {
+	height: 100%;               /* занимает всю высоту дорожки */
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	padding-right: 0.5rem;
+	font-size: 0.75rem;
+	font-weight: 600;
+	color: var(--background-primary);
+	border-radius: inherit;     /* скругление как у дорожки */
+}
+
+.progress-bar-track.progress-bar-green .progress-bar-fill {
+	background: #3fb950;
+}
+
+.progress-bar-track.progress-bar-blue .progress-bar-fill {
+	background: #4493f8;
+}
+
+.progress-bar-track.progress-bar-red .progress-bar-fill {
+	background: #ff6b6b;
+}
+
+.activity-grid {
+	display: grid;
+	grid-template-columns: repeat(6, 1fr);
+	gap: 0.35rem;
+}
+
+.activity-cell {
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary-alt);
+}
+
+.activity-cell.active {
+	background: var(--interactive-accent);
+	border-color: var(--interactive-accent-hover);
+}
+
+.progress-chart {
+	min-height: 140px;
+	border-radius: 16px;
+	border: 1px solid var(--interactive-accent);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-accent);
+	font-weight: 600;
+	background: var(--background-secondary);
+}
+
+.daily-system-placeholder {
+	padding: 2rem;
+	text-align: center;
+	border-radius: 16px;
+	border: 1px dashed var(--background-modifier-border);
+	color: var(--text-muted);
+}
+
