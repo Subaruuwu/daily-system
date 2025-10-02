@@ -1,7 +1,8 @@
-import { App, Modal, Plugin, PluginSettingTab, Setting, TFile, normalizePath, parseYaml } from 'obsidian';
+import { App, ExtraButtonComponent, Modal, Plugin, PluginSettingTab, Setting, TFile, normalizePath, parseYaml } from 'obsidian';
 
 interface MyPluginSettings {
 	mySetting: string;
+	profilePhotoPath: string | null;
 }
 
 interface DailyProgressValues {
@@ -16,13 +17,17 @@ interface DailyData {
 }
 
 const DEFAULT_SETTINGS: MyPluginSettings = {
-	mySetting: 'default'
+	mySetting: 'default',
+	profilePhotoPath: null
 };
 
 const DAILY_FOLDER = 'daily system';
 const DAILY_FILE = 'daily.md';
 const TOTAL_ACTIVITY_CELLS = 30;
 const TAB_IDS = ['main', 'прогресс', 'daily', 'new tasks', 'settings'];
+const PROFILE_PHOTO_FOLDER = `${DAILY_FOLDER}/photo`;
+const PROFILE_PHOTO_BASENAME = 'profile';
+const SUPPORTED_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
 
 export default class MyPlugin extends Plugin {
 	settings: MyPluginSettings;
@@ -34,7 +39,7 @@ export default class MyPlugin extends Plugin {
 
 		const ribbonIconEl = this.addRibbonIcon('dice', 'Daily system', async (_evt: MouseEvent) => {
 			const data = await this.readDailyData();
-			new DailySystemModal(this.app, data).open();
+			new DailySystemModal(this.app, this, data).open();
 		});
 		ribbonIconEl.addClass('daily-system-ribbon-icon');
 
@@ -43,7 +48,7 @@ export default class MyPlugin extends Plugin {
 			name: 'Open Daily system',
 			callback: async () => {
 				const data = await this.readDailyData();
-				new DailySystemModal(this.app, data).open();
+				new DailySystemModal(this.app, this, data).open();
 			}
 		});
 
@@ -89,6 +94,66 @@ export default class MyPlugin extends Plugin {
 		return fallback;
 	}
 
+	private async ensureProfilePhotoFolder(): Promise<void> {
+		const folderPath = normalizePath(PROFILE_PHOTO_FOLDER);
+		const adapter = this.app.vault.adapter;
+		if (!(await adapter.exists(folderPath))) {
+			await adapter.mkdir(folderPath);
+		}
+	}
+
+	async storeProfilePhoto(data: ArrayBuffer, originalName: string): Promise<string> {
+		await this.ensureProfilePhotoFolder();
+
+		const extension = normalizeImageExtension(originalName);
+		const filePath = normalizePath(`${PROFILE_PHOTO_FOLDER}/${PROFILE_PHOTO_BASENAME}.${extension}`);
+		const previousPath = this.settings.profilePhotoPath;
+		await this.app.vault.adapter.writeBinary(filePath, data);
+
+		if (previousPath && previousPath !== filePath && await this.app.vault.adapter.exists(previousPath)) {
+			await this.app.vault.adapter.remove(previousPath);
+		}
+
+		this.settings.profilePhotoPath = filePath;
+		await this.saveSettings();
+
+		return filePath;
+	}
+
+	async deleteProfilePhoto(): Promise<void> {
+		const currentPath = this.settings.profilePhotoPath;
+		if (!currentPath) {
+			return;
+		}
+
+		const adapter = this.app.vault.adapter;
+		if (await adapter.exists(currentPath)) {
+			await adapter.remove(currentPath);
+		}
+
+		this.settings.profilePhotoPath = null;
+		await this.saveSettings();
+	}
+
+	getProfilePhotoFile(): TFile | null {
+		const path = this.settings.profilePhotoPath;
+		if (!path) {
+			return null;
+		}
+
+		const file = this.app.vault.getAbstractFileByPath(path);
+		return file instanceof TFile ? file : null;
+	}
+
+	getProfilePhotoResourcePath(): string | null {
+		const file = this.getProfilePhotoFile();
+		if (!file) {
+			return null;
+		}
+
+		return this.app.vault.getResourcePath(file);
+	}
+
 	async loadSettings() {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
 	}
@@ -102,7 +167,7 @@ class DailySystemModal extends Modal {
 	private activeTab: string = TAB_IDS[0];
 	private contentContainer: HTMLElement | null = null;
 
-	constructor(app: App, private readonly data: DailyData) {
+	constructor(app: App, private readonly plugin: MyPlugin, private readonly data: DailyData) {
 		super(app);
 	}
 
@@ -175,22 +240,28 @@ class DailySystemModal extends Modal {
 		const topRow = layout.createDiv({ cls: 'daily-system-main-top' });
 
 		const profileBlock = topRow.createDiv({ cls: 'profile-photo' });
-		profileBlock.setText('Фото профиля');
+		const profilePhotoSrc = this.plugin.getProfilePhotoResourcePath();
+		if (profilePhotoSrc) {
+			profileBlock.addClass('has-image');
+			profileBlock.createEl('img', { cls: 'profile-photo-image', attr: { src: profilePhotoSrc, alt: 'Profile photo' } });
+		} else {
+			profileBlock.setText('Profile photo');
+		}
 
 		const rightBlock = topRow.createDiv({ cls: 'daily-system-main-right' });
-		rightBlock.createEl('h3', { text: 'Прогресс' });
+		rightBlock.createEl('h3', { text: 'Progress' });
 
 		const progressBars = rightBlock.createDiv({ cls: 'progress-bars' });
 		this.renderProgressBar(progressBars, 'Green focus', this.data.progress.green, 'green');
 		this.renderProgressBar(progressBars, 'Blue focus', this.data.progress.blue, 'blue');
 		this.renderProgressBar(progressBars, 'Red focus', this.data.progress.red, 'red');
 
-		rightBlock.createEl('h3', { text: 'Активность' });
+		rightBlock.createEl('h3', { text: 'Activity' });
 		const gridContainer = rightBlock.createDiv({ cls: 'activity-grid' });
 		this.renderActivityGrid(gridContainer, this.data.activity);
 
 		const bottomRow = layout.createDiv({ cls: 'progress-chart' });
-		bottomRow.setText('График ежедневного прогресса');
+		bottomRow.setText('Progress chart placeholder');
 	}
 
 	private renderProgressBar(container: HTMLElement, label: string, value: number, color: 'green' | 'blue' | 'red') {
@@ -254,7 +325,77 @@ class SampleSettingTab extends PluginSettingTab {
 					this.plugin.settings.mySetting = value;
 					await this.plugin.saveSettings();
 				}));
+
+		const photoSetting = new Setting(containerEl)
+			.setName('Profile photo')
+			.setDesc('Choose an image to display on the main tab.');
+
+		const statusEl = photoSetting.controlEl.createSpan({ cls: 'daily-system-photo-status' });
+		const fileInput = photoSetting.controlEl.createEl('input', { attr: { type: 'file' } }) as HTMLInputElement;
+		fileInput.accept = 'image/*';
+		let removeButton: ExtraButtonComponent | null = null;
+
+		const updatePhotoStatus = () => {
+			const path = this.plugin.settings.profilePhotoPath;
+			if (path) {
+				statusEl.setText(`Current photo: ${getFileNameFromPath(path)}`);
+				removeButton?.setDisabled(false);
+			} else {
+				statusEl.setText('No photo selected');
+				removeButton?.setDisabled(true);
+			}
+		};
+
+		fileInput.addEventListener('change', async () => {
+			const { files } = fileInput;
+			if (!files || files.length === 0) {
+				return;
+			}
+
+			const file = files[0];
+			if (!file) {
+				return;
+			}
+
+			try {
+				const data = await file.arrayBuffer();
+				await this.plugin.storeProfilePhoto(data, file.name);
+				fileInput.value = '';
+				updatePhotoStatus();
+			} catch (error) {
+				console.error('Failed to import profile photo', error);
+			}
+		});
+
+		photoSetting.addExtraButton((component) => {
+			removeButton = component;
+			component
+				.setIcon('trash-2')
+				.setTooltip('Remove photo')
+				.onClick(async () => {
+					await this.plugin.deleteProfilePhoto();
+					fileInput.value = '';
+					updatePhotoStatus();
+				});
+			component.setDisabled(!this.plugin.settings.profilePhotoPath);
+		});
+
+		updatePhotoStatus();
 	}
+}
+
+function normalizeImageExtension(fileName: string): string {
+	const match = /\.([a-z0-9]+)$/i.exec(fileName);
+	const extension = match ? match[1].toLowerCase() : '';
+	if (SUPPORTED_IMAGE_EXTENSIONS.includes(extension)) {
+		return extension;
+	}
+	return 'png';
+}
+
+function getFileNameFromPath(path: string): string {
+	const parts = path.split('/');
+	return parts[parts.length - 1] ?? path;
 }
 
 function parseDailyData(content: string): DailyData | null {
